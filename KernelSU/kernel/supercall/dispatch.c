@@ -1172,6 +1172,18 @@ int ksu_handle_susfs_cmd(unsigned int cmd, void __user **arg)
         susfs_set_avc_log_spoofing(arg);
         return 0;
     }
+#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
+    case CMD_SUSFS_SET_PRIORITY_UID_FILTER: {
+        susfs_set_priority_uid_filter(arg);
+        return 0;
+    }
+#endif
+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+    case CMD_SUSFS_SET_SUS_PATH_UID_FILTER: {
+        susfs_set_sus_path_uid_filter(arg);
+        return 0;
+    }
+#endif
     case CMD_SUSFS_SHOW_ENABLED_FEATURES: {
         susfs_get_enabled_features(arg);
         return 0;
