@@ -116,7 +116,7 @@ static ssize_t jadard_debug_level_write(struct file *file, const char *buf,
 	struct jadard_ts_data *ts = pjadard_ts_data;
 	char buf_tmp[10] = {0};
 
-	if (len >= sizeof(buf_tmp)) {
+	if (len == 0 || len >= sizeof(buf_tmp)) {
 		JD_I("%s: no command exceeds %ld chars.\n", __func__, sizeof(buf_tmp));
 		return -EFAULT;
 	}
@@ -194,7 +194,7 @@ static ssize_t jadard_fw_package_write(struct file *file, const char *buf,
 	struct jadard_ts_data *ts = pjadard_ts_data;
 	char buf_tmp[10] = {0};
 
-	if (len >= sizeof(buf_tmp)) {
+	if (len == 0 || len >= sizeof(buf_tmp)) {
 		JD_I("%s: no command exceeds %ld chars.\n", __func__, sizeof(buf_tmp));
 		return -EFAULT;
 	}
@@ -226,7 +226,7 @@ static ssize_t jadard_reset_write(struct file *file, const char *buf,
 {
 	char buf_tmp[10] = {0};
 
-	if (len >= sizeof(buf_tmp)) {
+	if (len == 0 || len >= sizeof(buf_tmp)) {
 		JD_I("%s: no command exceeds %ld chars.\n", __func__, sizeof(buf_tmp));
 		return -EFAULT;
 	}
@@ -331,7 +331,7 @@ static ssize_t jadard_int_en_write(struct file *file, const char *buf,
 {
 	char buf_tmp[10] = {0};
 
-	if (len >= sizeof(buf_tmp)) {
+	if (len == 0 || len >= sizeof(buf_tmp)) {
 		JD_I("%s: no command exceeds %ld chars.\n", __func__, sizeof(buf_tmp));
 		return -EFAULT;
 	}
@@ -693,7 +693,7 @@ static ssize_t jadard_diag_write(struct file *filp, const char __user *buf,
 	struct filename *vts_name = NULL;
 	char buf_tmp[20] = {0};
 
-	if (len >= sizeof(buf_tmp)) {
+	if (len == 0 || len >= sizeof(buf_tmp)) {
 		JD_I("%s: no command exceeds %ld chars.\n", __func__, sizeof(buf_tmp));
 		return -EFAULT;
 	}
@@ -910,7 +910,7 @@ static ssize_t jadard_diag_arrange_write(struct file *file, const char *buf,
 {
 	char buf_tmp[10] = {0};
 
-	if (len >= sizeof(buf_tmp)) {
+	if (len == 0 || len >= sizeof(buf_tmp)) {
 		JD_I("%s: no command exceeds %ld chars.\n", __func__, sizeof(buf_tmp));
 		return -EFAULT;
 	}
@@ -1016,7 +1016,7 @@ static ssize_t jadard_proc_fw_dump_write(struct file *file, const char *buf,
 {
 	char buf_tmp[10] = {0};
 
-	if (len >= sizeof(buf_tmp)) {
+	if (len == 0 || len >= sizeof(buf_tmp)) {
 		JD_I("%s: no command exceeds %ld chars.\n", __func__, sizeof(buf_tmp));
 		return -EFAULT;
 	}
@@ -1135,7 +1135,7 @@ static ssize_t jadard_proc_register_write(struct file *file, const char *buf,
 	char temp[4];
 	int i;
 
-	if (len >= sizeof(buf_tmp)) {
+	if (len == 0 || len >= sizeof(buf_tmp)) {
 		JD_I("%s: no command exceeds %ld chars.\n", __func__, sizeof(buf_tmp));
 		return -EFAULT;
 	}
@@ -1298,7 +1298,7 @@ static ssize_t jadard_proc_display_write(struct file *file, const char *buf,
 	bool format_err = false;
 	char temp[4];
 
-	if (len >= sizeof(buf_tmp)) {
+	if (len == 0 || len >= sizeof(buf_tmp)) {
 		JD_I("%s: no command exceeds %ld chars.\n", __func__, sizeof(buf_tmp));
 		return -EFAULT;
 	}
@@ -1457,7 +1457,7 @@ static ssize_t jadard_debug_write(struct file *file, const char *buf,
 	const struct firmware *fw = NULL;
 #endif
 
-	if (len >= sizeof(buf_tmp)) {
+	if (len == 0 || len >= sizeof(buf_tmp)) {
 		JD_I("%s: no command exceeds %ld chars.\n", __func__, sizeof(buf_tmp));
 		return -EFAULT;
 	}
