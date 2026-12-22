@@ -716,15 +716,28 @@ emit_cond_jmp:
 			emit(A64_ADD(1, tmp, tmp, dst), ctx);
 			reg = tmp;
 		}
-		if (cpus_have_cap(ARM64_HAS_LSE_ATOMICS)) {
+		if (cpus_have_cap(ARM64_HAS_LSE_ATOMICS) && imm == BPF_ADD) {
 			emit(A64_STADD(isdw, reg, src), ctx);
 		} else {
 			emit(A64_LDXR(isdw, tmp2, reg), ctx);
-			emit(A64_ADD(isdw, tmp2, tmp2, src), ctx);
-			emit(A64_STXR(isdw, tmp2, reg, tmp3), ctx);
+			if (imm == BPF_ADD || imm == (BPF_ADD | BPF_FETCH))
+				emit(A64_ADD(isdw, tmp, tmp2, src), ctx);
+			else if (imm == BPF_AND || imm == (BPF_AND | BPF_FETCH))
+				emit(A64_AND(isdw, tmp, tmp2, src), ctx);
+			else if (imm == BPF_OR || imm == (BPF_OR | BPF_FETCH))
+				emit(A64_ORR(isdw, tmp, tmp2, src), ctx);
+			else if (imm == BPF_XOR || imm == (BPF_XOR | BPF_FETCH))
+				emit(A64_EOR(isdw, tmp, tmp2, src), ctx);
+			else if (imm == BPF_XCHG)
+				emit(A64_MOV(isdw, tmp, src), ctx);
+			else
+				return -EOPNOTSUPP;
+			emit(A64_STXR(isdw, tmp, reg, tmp3), ctx);
 			jmp_offset = -3;
 			check_imm19(jmp_offset);
 			emit(A64_CBNZ(0, tmp3, jmp_offset), ctx);
+			if (imm & BPF_FETCH)
+				emit(A64_MOV(isdw, src, tmp2), ctx);
 		}
 		break;
 
