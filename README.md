@@ -1,10 +1,10 @@
 # Samsung Galaxy A03 (SM-A035F) Ultimate Kernel Source
-### Linux 4.14.199 with BakaSU (UAPI 6), SuSFS, CPU/GPU Overclock & EROFS 5.15
+### Linux 4.14.199 with BakaSU, SuSFS, CPU/GPU Overclock & EROFS 5.15
 
 [![Kernel Version](https://img.shields.io/badge/Kernel-Linux%204.14.199-blue.svg)](https://kernel.org)
 [![Device](https://img.shields.io/badge/Device-Samsung%20Galaxy%20A03%20(SM--A035F)-red.svg)](#)
-[![BakaSU](https://img.shields.io/badge/BakaSU-UAPI%206-brightgreen.svg)](https://github.com/Baka-SU/BakaSU)
-[![SuSFS](https://img.shields.io/badge/SuSFS-v2.4.0%20Non--GKI-orange.svg)](https://gitlab.com/simonpunk/susfs4ksu)
+[![BakaSU](https://img.shields.io/badge/Root-BakaSU-brightgreen.svg)](https://github.com/Baka-SU/BakaSU)
+[![SuSFS](https://img.shields.io/badge/Stealth-SuSFS%20Non--GKI-orange.svg)](https://gitlab.com/simonpunk/susfs4ksu)
 [![CPU Overclock](https://img.shields.io/badge/CPU-1.95%20GHz%20(T616)-red.svg)](#)
 [![GPU Overclock](https://img.shields.io/badge/GPU-Mali--G57%20850%20MHz-darkred.svg)](#)
 [![EROFS](https://img.shields.io/badge/Filesystem-EROFS%205.15-green.svg)](#)
@@ -21,6 +21,7 @@ It transforms the stock entry-level Samsung Linux 4.14.199 kernel into an **Ulti
 - Complete anti-detection invisibility via **SuSFS Non-GKI**.
 - Full hardware capability liberation (**CPU overclocked to 1.95 GHz** and **GPU unlocked to 850 MHz**).
 - Modern filesystem & memory backports (**EROFS 5.15**, **ZRAM ZSTD**, **Google BBR**).
+- Extended compatibility for modern Android versions (**Android 11 through Android 16**).
 
 ---
 
@@ -36,18 +37,18 @@ SM-a03_BakaSU/
 │   └── kernelsu/ -> ../KernelSU/kernel       # Symlinked BakaSU driver
 ├── fs/
 │   ├── erofs/                                 # Backported EROFS 5.15 engine
-│   └── susfs.c                                # SuSFS v2.4.0 implementation
+│   └── susfs.c                                # SuSFS implementation
 ├── include/linux/
 │   ├── susfs.h & susfs_def.h                  # SuSFS definitions and ioctl commands
 │   └── thread_info.h                          # Hardened memory bounds checking
-├── KernelSU/kernel/                           # BakaSU source tree (UAPI 6)
+├── KernelSU/kernel/                           # BakaSU source tree
 ├── BUILD.md                                   # Comprehensive step-by-step compilation guide
 └── README.md                                  # Main repository documentation
 ```
 
 ### Active Branches:
-* **`main`** : **Stable / Production Release.** Contains all fully tested, bootable, and verified code (SuSFS v2.4.0 + all hardware unlocks).
-* **`dev`** : **Development / Beta Branch.** Used for staging and testing future backports (eBPF 5.15, battery HAL max current/voltage hooks, GSI network optimizations) before merging into `main`.
+* **`main`** : **Stable / Production Release.** Contains all fully tested, bootable, and verified code.
+* **`dev`** : **Development / Staging Branch.** Used for staging and testing upcoming improvements before merging into `main`.
 
 ---
 
@@ -62,7 +63,7 @@ This kernel is specifically engineered for a single hardware target:
 | **CPU Architecture** | ARM64 (`aarch64` / `arm64-v8a`) — 2x Cortex-A75 + 6x Cortex-A55 |
 | **GPU Model** | ARM Mali-G57 MP1 (Valhall architecture) |
 | **Base Kernel** | Samsung OEM Stock Linux `4.14.199` |
-| **Android Targets** | Stock One UI Core, One UI Ports, AOSP, LineageOS, and Android 11–15 GSIs |
+| **Android Targets** | Stock One UI Core, One UI Ports, AOSP, LineageOS, and Android 11–16 GSIs (Verified on **VoltageOS EROFS Android 16 QPR2**) |
 | **Target Defconfig**| `arch/arm64/configs/a03_cis_open_defconfig` |
 
 ---
@@ -70,37 +71,42 @@ This kernel is specifically engineered for a single hardware target:
 ## ⚡ 4. What's Included? (Features & Optimizations)
 
 ### 🛡️ A. Root & Stealth Engine
-1. **BakaSU (UAPI 6 / Version Code `35252`)**:
+1. **BakaSU**:
    - Modern KernelSU downstream with full Non-GKI inline hook integration.
-   - Works natively with **BakaSU Manager**, **KOWSU**, and official **KernelSU Manager**.
+   - Works natively with official **BakaSU Manager**, **KOWSU**, and **KernelSU Manager**.
    - Zero modifications required on `/system` or `/vendor`.
-2. **SuSFS v2.4.0 Non-GKI**:
-   - **Priority UID Filter (`CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y`)**: Intercepts `getpriority` / `ioprio_get` syscalls so user apps (UID ≥ 10000) cannot probe root daemon scheduling signatures (mitigates Luna, Momo, ApplistDetector).
-   - **Native Bitmap App Filter**: Fast $O(1)$ bitmap filtering using `<linux/bitmap.h>`.
-   - **Hidden Kernel Symbols**: `CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y` wipes all BakaSU/SuSFS symbols from `/proc/kallsyms`.
-   - **Mount & Path Spoofing**: Complete hiding of `/data/adb`, modules, overlays, and `verifiedbootstate=orange` flags.
-   - **Retained Samsung VFS Hook**: Preserves `susfs_get_data_path` for `/data` directory camouflage.
+2. **SuSFS (Super User Snoop File System)**:
+   - **Priority UID Filter**: Protects root daemon scheduling signatures from detection by userland apps.
+   - **Native Bitmap App Filter**: Fast $O(1)$ app filtering engine.
+   - **Hidden Kernel Symbols**: Wipes all root symbols from `/proc/kallsyms`.
+   - **Mount & Path Spoofing**: Complete cloaking of `/data/adb`, modules, overlays, and bootloader status flags.
+   - **Samsung VFS Hook**: Preserves custom camouflage for `/data` directory paths.
 
 ### 🚀 B. Hardware Overclocking
 1. **CPU Overclock (Unisoc T616 Table)**:
    - Cortex-A75 performance cores unlocked from stock 1.60 GHz up to **1.95 GHz**.
    - Hardware thermal governor (`CONFIG_SPRD_THERMAL`) remains strictly active for silicon safety.
 2. **GPU Overclock (Mali-G57 MP1)**:
-   - Frequency unlocked and locked to **850 MHz** (+31% increase over stock 650 MHz) for stutter-free 3D rendering.
+   - Frequency boosted and locked to **850 MHz** (+31% increase over stock 650 MHz) for smooth 3D rendering.
 
-### 💾 C. Filesystem, Memory & Network
+### 💾 C. Filesystem, Memory, Network & Battery
 1. **Backported EROFS (Linux 5.15 Format)**:
-   - Native support for modern compressed EROFS filesystems, chunk deduplication, and Linux 5.4 LZ4 decompressor.
-   - Automatic EXT4-to-EROFS fallback for booting GSI images seamlessly.
-2. **ZRAM with ZSTD Compression**:
+   - Native support for modern compressed EROFS filesystems, chunk deduplication, and LZ4 decompression.
+   - **Hardware-tested & boot-verified on VoltageOS EROFS (Android 16 QPR2)**.
+   - Automatic EXT4-to-EROFS fallback for booting modern GSI images seamlessly.
+2. **Modern Android Network Stack (eBPF)**:
+   - Backported modern eBPF atomic operations with ARM64 JIT acceleration.
+   - Transparent loader compatibility for modern Android userspace networking daemons.
+3. **Battery Health HAL Support**:
+   - Standardized sysfs charging voltage and current reporting for AOSP, LineageOS, and custom ROMs.
+4. **ZRAM with ZSTD Compression**:
    - Replaced legacy LZO with high-ratio, low-latency **ZSTD** algorithm for swap memory.
-3. **Google BBR Default TCP Congestion Control**:
+5. **Google BBR Default TCP Congestion Control**:
    - Hardcoded BBR algorithm replacing Cubic, significantly cutting packet latency on 4G LTE and Wi-Fi.
-4. **Selective Per-Domain SELinux Enforcing**:
-   - Userspace `/sys/fs/selinux/enforce` reports strict **Enforcing (`1`)** for SafetyNet/Play Integrity.
-   - Untrusted apps (`:untrusted_app`, `:gmscore_app`) are strictly enforced; root daemons execute without denial.
-5. **ThinLTO Compiler Hardening**:
-   - Resolved integer underflow in `jadard_debug.c` to prevent ThinLTO memory boundary errors (`__bad_copy_to`).
+6. **Selective Per-Domain SELinux Enforcing**:
+   - Userspace reports strict **Enforcing (`1`)** for SafetyNet/Play Integrity while root daemons execute unhindered.
+7. **ThinLTO Compiler Hardening**:
+   - Hardened memory bounds in vendor drivers to prevent ThinLTO boundary errors.
 
 ---
 
@@ -109,7 +115,7 @@ This kernel is specifically engineered for a single hardware target:
 Compilation requires **Google Clang r416183b1** (Android Clang 12.0.7) and **GCC 4.9** cross-compilers with **ThinLTO** enabled:
 
 ```bash
-cd /content/SM-a03_BakaSU
+cd SM-a03_BakaSU
 export PATH="/content/toolchains/clang-r416183b1/bin:/content/toolchains/aarch64-linux-android-4.9/bin:/content/toolchains/arm-linux-androideabi-4.9/bin:$PATH"
 
 # 1. Generate configuration
@@ -140,34 +146,38 @@ make -j$(nproc --all) \
 ---
 
 ### Method A: Odin (Windows)
-**Flash file:** `BakaSU-A035F-V2.tar`
+**Flash file:** `.tar` package (from Releases)
 1. Open **Odin v3.14.4+** as Administrator.
 2. Connect your phone in Download Mode (ensure the `ID:COM` box turns blue).
-3. Click the **AP** slot and select `BakaSU-A035F-V2.tar`.
+3. Click the **AP** slot and select your `.tar` package.
 4. Leave default settings (**Auto Reboot** and **F. Reset Time** checked).
 5. Click **Start** and wait for the green **PASS!** confirmation.
 
 ---
 
 ### Method B: Heimdall (Linux / macOS / CLI)
-**Flash file:** `BakaSU-A035F-V2.img`
+**Flash file:** `Image` / `boot.img`
 1. Verify device detection:
    ```bash
    heimdall detect
    ```
 2. Flash directly to the boot partition:
    ```bash
-   heimdall flash --BOOT BakaSU-A035F-V2.img
+   heimdall flash --BOOT BakaSU-A035F.img
    ```
 3. Force reboot by holding **Power + Volume Down** for 7 seconds.
 
 ---
 
-### Post-Boot Setup: Companion Module
-1. Install and open **BakaSU Manager** (`BakaSU_v4.2.0-rc3_35252-universal-release.apk`).
-2. Go to **Modules** → **Install from storage**.
-3. Flash the companion module **`ksu_module_susfs_R28_fixed.zip`**.
-4. Reboot the phone to activate automatic filesystem and mount concealment.
+### Post-Boot Setup: Manager & Companion Module
+> [!TIP]
+> All matching Manager APKs and companion module archives are available directly in the [**Releases**](https://github.com/Yanis0alpha/SM-a03_BakaSU/releases) section corresponding to your kernel version.
+
+1. Download and install the compatible **Manager APK** matching your preference from the release assets.
+2. Open the Manager application.
+3. Go to **Modules** → **Install from storage**.
+4. Select and flash the companion module zip included with the release.
+5. Reboot the phone to activate all kernel cloaking and stealth protections.
 
 ---
 
@@ -181,7 +191,7 @@ Sincere thanks to the open-source projects and developers that made this kernel 
 | **[simonpunk (susfs4ksu)](https://gitlab.com/simonpunk/susfs4ksu)** | Creator of SuSFS (Super User Snoop File System), premier kernel-level root hiding framework. |
 | **[JackA1ltman (NonGKI_Kernel_Build_2nd)](https://github.com/JackA1ltman/NonGKI_Kernel_Build_2nd)** | Non-GKI Linux 4.14 SuSFS reference backports and inline hook implementations. |
 | **[sidex15 (susfs4ksu-module)](https://github.com/sidex15/susfs4ksu-module)** | Official userspace companion service module and WebUI for SuSFS. |
-| **[Baka-SU Team](https://github.com/Baka-SU/BakaSU)** | Downstream KernelSU fork providing modern UAPI 6 backports and Non-GKI optimizations. |
+| **[Baka-SU Team](https://github.com/Baka-SU/BakaSU)** | Downstream KernelSU fork providing modern backports and Non-GKI optimizations. |
 | **[KernelSU Team](https://github.com/tiann/KernelSU)** | Pioneering kernel-space root solution for modern Android. |
 | **[Yanis0alpha](https://github.com/Yanis0alpha)** | SM-A035F integration, T616 CPU (1.95 GHz) & Mali-G57 GPU (850 MHz) unlocks, ThinLTO linker hardening, EROFS 5.15 backport, and hardware validation. |
 
