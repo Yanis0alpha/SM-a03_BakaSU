@@ -1207,12 +1207,31 @@ static int override_release(char __user *release, size_t len)
 extern struct static_key_false susfs_is_uname_spoof_buffer_set;
 extern void susfs_spoof_uname(struct new_utsname* tmp);
 #endif
+/*
+ * Selective BPF userspace uname spoofing:
+ * bpfloader, netbpfload, netd, uprobestats, and clatd need to see kernel >= 5.15
+ * to load Android 14/15/16 BPF network programs.
+ */
+static inline void check_and_spoof_bpf_uname(char *release, size_t max_len)
+{
+	if (current_uid().val < 10000) {
+		if (!strcmp(current->comm, "bpfloader") ||
+		    !strcmp(current->comm, "netbpfload") ||
+		    !strcmp(current->comm, "netd") ||
+		    !strcmp(current->comm, "uprobestats") ||
+		    !strcmp(current->comm, "clatd")) {
+			strlcpy(release, "5.15.136", max_len);
+		}
+	}
+}
+
 SYSCALL_DEFINE1(newuname, struct new_utsname __user *, name)
 {
 	struct new_utsname tmp;
 
 	down_read(&uts_sem);
 	memcpy(&tmp, utsname(), sizeof(tmp));
+	check_and_spoof_bpf_uname(tmp.release, sizeof(tmp.release));
 #ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME
 	if (static_branch_likely(&susfs_is_uname_spoof_buffer_set))
 		susfs_spoof_uname(&tmp);

@@ -8,6 +8,7 @@
 #include <linux/kernel.h>
 #include <linux/uidgid.h>
 
+#include "runtime/ksud_boot.h"
 #include "manager/throne_tracker.h"
 #include "compat/kernel_compat.h"
 #include "ksu.h"
@@ -97,7 +98,6 @@ static int ksu_handle_key_permission(key_ref_t key_ref, const struct cred *cred,
         return 0;
     }
     init_session_keyring = ksu_get_session_keyring(cred);
-    pr_info("%s: got init_session_keyring, trying install..\n", __func__);
     setup_ksu_cred_session_keyring();
     return 0;
 }
@@ -127,7 +127,7 @@ void __init ksu_lsm_hook_built_in_init(void)
     if (ARRAY_SIZE(ksu_hooks) == 0)
         return;
 
-        // https://github.com/torvalds/linux/commit/d69dece5f5b6bc7a5e39d2b6136ddc69469331fe
+    // https://github.com/torvalds/linux/commit/d69dece5f5b6bc7a5e39d2b6136ddc69469331fe
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0) || defined(KSU_COMPAT_REQUIRE_PROVIDE_LSM_NAME)
     security_add_hooks(ksu_hooks, ARRAY_SIZE(ksu_hooks), "ksu");
 #else
@@ -137,7 +137,7 @@ void __init ksu_lsm_hook_built_in_init(void)
 }
 #else // linux kernel >= 4.2 || KSU_COMPAT_HAS_LIST_OF_LSM_HOOKS
 #include "avc_ss.h"
-#include "feature/selinux_hide.h"
+#include "feature/selinux_hide/selinux_hide.h"
 #include "infra/symbol_resolver.h"
 
 #ifdef CONFIG_KSU_MANUAL_HOOK_AUTO_SETUID_HOOK
@@ -189,6 +189,7 @@ void __init ksu_lsm_hook_built_in_init(void)
 LSM_HOOK_LIST(GENERATE_LSM_HOOK_DEFS)
 
 setprocattr_fn ksu_orig_setprocattr;
+inode_setxattr_fn ksu_orig_setxattr;
 
 #undef STRIP_PARENS
 #undef GENERATE_LSM_HOOK_DEFS
@@ -226,21 +227,46 @@ static int ksu_register_lsm_hook(void *data)
 }
 #undef ASSIGN_ORIG_AND_HOOK
 
-void ksu_unregister_setprocattr_lsm_hook()
+int ksu_unregister_setprocattr_lsm_hook(void *data)
 {
     struct security_operations *ops = (struct security_operations *)selinux_ops_addr;
 
     if (ksu_orig_setprocattr) {
         ops->setprocattr = ksu_orig_setprocattr;
     }
+
+    return 0;
 }
 
-void ksu_register_setprocattr_lsm_hook()
+int ksu_register_setprocattr_lsm_hook(void *data)
 {
     struct security_operations *ops = (struct security_operations *)selinux_ops_addr;
 
     ksu_orig_setprocattr = ops->setprocattr;
     ops->setprocattr = ksu_handle_selinux_setprocattr;
+
+    return 0;
+}
+
+int ksu_unregister_setxattr_lsm_hook(void *data)
+{
+    struct security_operations *ops = (struct security_operations *)selinux_ops_addr;
+
+    if (ksu_orig_setxattr) {
+        ops->inode_setxattr = ksu_orig_setxattr;
+    }
+
+    return 0;
+}
+
+int ksu_register_setxattr_lsm_hook(void *data)
+{
+    struct security_operations *ops = (struct security_operations *)selinux_ops_addr;
+
+    ksu_orig_setxattr = ops->inode_setxattr;
+    ops->inode_setxattr = ksu_handle_selinux_inode_setxattr;
+
+    return 0;
 }
 
 #ifdef CONFIG_KSU_MANUAL_HOOK_AUTO_INITRC_HOOK

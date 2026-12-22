@@ -5676,6 +5676,12 @@ static int charger_get_property(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_VOLTAGE_MAX:
 		val->intval = cm->desc->fullbatt_uV;
 		break;
+	case POWER_SUPPLY_PROP_VOLTAGE_MAX_DESIGN:
+		val->intval = cm->desc->fullbatt_uV ? cm->desc->fullbatt_uV : 4400000;
+		break;
+	case POWER_SUPPLY_PROP_CURRENT_MAX:
+		val->intval = cm->desc->charge_limit_cur ? cm->desc->charge_limit_cur : 2000000;
+		break;
 	#endif
 	/* HS03 code for SR-SL6215-01-540 by qiaodan at 20210818 end*/
 	/* Tab A8 code for P220915-04436 and AX6300TDEV-163  by  xuliqin at 20220920 start */
@@ -6282,6 +6288,8 @@ static enum power_supply_property default_charger_props[] = {
 	POWER_SUPPLY_PROP_BATT_CURRENT_UA_NOW,
 	POWER_SUPPLY_PROP_BATTERY_CYCLE,
 	POWER_SUPPLY_PROP_VOLTAGE_MAX,
+	POWER_SUPPLY_PROP_VOLTAGE_MAX_DESIGN,
+	POWER_SUPPLY_PROP_CURRENT_MAX,
 	#endif
 	/* HS03 code for SR-SL6215-01-540 by qiaodan at 20210829 end */
 	/* Tab A8 code for P220915-04436 and AX6300TDEV-163 by  xuliqin at 20220920 start */

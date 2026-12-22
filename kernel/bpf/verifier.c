@@ -1405,13 +1405,32 @@ static int check_mem_access(struct bpf_verifier_env *env, int insn_idx, u32 regn
 	return err;
 }
 
+static bool is_valid_atomic_imm(u32 imm)
+{
+	switch (imm) {
+	case BPF_ADD:
+	case BPF_ADD | BPF_FETCH:
+	case BPF_AND:
+	case BPF_AND | BPF_FETCH:
+	case BPF_OR:
+	case BPF_OR | BPF_FETCH:
+	case BPF_XOR:
+	case BPF_XOR | BPF_FETCH:
+	case BPF_XCHG:
+	case BPF_CMPXCHG:
+		return true;
+	default:
+		return false;
+	}
+}
+
 static int check_xadd(struct bpf_verifier_env *env, int insn_idx, struct bpf_insn *insn)
 {
 	int err;
 
 	if ((BPF_SIZE(insn->code) != BPF_W && BPF_SIZE(insn->code) != BPF_DW) ||
-	    insn->imm != 0) {
-		verbose("BPF_XADD uses reserved fields\n");
+	    !is_valid_atomic_imm(insn->imm)) {
+		verbose("BPF_ATOMIC uses reserved/invalid fields\n");
 		return -EINVAL;
 	}
 
@@ -1445,8 +1464,24 @@ static int check_xadd(struct bpf_verifier_env *env, int insn_idx, struct bpf_ins
 		return err;
 
 	/* check whether atomic_add can write into the same memory */
-	return check_mem_access(env, insn_idx, insn->dst_reg, insn->off,
-				BPF_SIZE(insn->code), BPF_WRITE, -1, true);
+	err = check_mem_access(env, insn_idx, insn->dst_reg, insn->off,
+			       BPF_SIZE(insn->code), BPF_WRITE, -1, true);
+	if (err)
+		return err;
+
+	if (insn->imm & BPF_FETCH) {
+		err = check_reg_arg(env, insn->src_reg, DST_OP);
+		if (err)
+			return err;
+	}
+
+	if (insn->imm == BPF_CMPXCHG) {
+		err = check_reg_arg(env, BPF_REG_0, DST_OP);
+		if (err)
+			return err;
+	}
+
+	return 0;
 }
 
 /* Does this register contain a constant zero? */
@@ -4446,7 +4481,9 @@ static int replace_map_fd_with_map_ptr(struct bpf_verifier_env *env)
 
 		if (BPF_CLASS(insn->code) == BPF_STX &&
 		    ((BPF_MODE(insn->code) != BPF_MEM &&
-		      BPF_MODE(insn->code) != BPF_XADD) || insn->imm != 0)) {
+		      BPF_MODE(insn->code) != BPF_XADD) ||
+		     (BPF_MODE(insn->code) == BPF_MEM && insn->imm != 0) ||
+		     (BPF_MODE(insn->code) == BPF_XADD && !is_valid_atomic_imm(insn->imm)))) {
 			verbose("BPF_STX uses reserved fields\n");
 			return -EINVAL;
 		}
