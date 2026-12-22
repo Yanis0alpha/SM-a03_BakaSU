@@ -11,6 +11,9 @@
 #include <linux/stat.h>
 #include <linux/namei.h>
 #include <linux/kernel.h> // for container_of in UL
+#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
+#include <linux/susfs.h>
+#endif
 
 #include "policy/allowlist.h"
 #include "manager/apk_sign.h"
@@ -18,7 +21,6 @@
 #include "manager/manager_identity.h"
 #include "manager/throne_tracker.h"
 #include "compat/kernel_compat.h"
-#include "feature/dynamic_manager.h"
 
 #define SYSTEM_PACKAGES_LIST_PATH "/data/system/packages.list"
 #define SYSTEM_PACKAGES_LIST_TMP_PATH "/data/system/packages.list.tmp"
@@ -131,7 +133,7 @@ FILLDIR_RETURN_TYPE my_actor(MY_ACTOR_CTX_ARG, const char *name, int namelen, lo
             return FILLDIR_ACTOR_CONTINUE;
         }
 
-        strncpy(data->dirpath, dirpath, DATA_PATH_LEN - 1);
+        strscpy(data->dirpath, dirpath, DATA_PATH_LEN);
         data->depth = my_ctx->depth - 1;
         list_add_tail(&data->list, my_ctx->data_path_list);
         return FILLDIR_ACTOR_CONTINUE;
@@ -139,7 +141,35 @@ FILLDIR_RETURN_TYPE my_actor(MY_ACTOR_CTX_ARG, const char *name, int namelen, lo
 
     // now put this on candidate_path
     if (d_type == DT_REG && namelen == 8 && !memcmp(name, "base.apk", 8)) {
+#ifndef CONFIG_KSU_MULTI_MANAGER_SUPPORT
+        char path[DATA_PATH_LEN];
+        char pkg[KSU_MAX_PACKAGE_NAME];
+
+        // build path first
+        snprintf(path, sizeof(path), "%s/%.*s", my_ctx->parent_dir, namelen, name);
+
+        // extract package name from path
+        if (get_pkg_from_apk_path(pkg, path) < 0) {
+            pr_err("Failed to get package name from apk path: %s\n", path);
+            return FILLDIR_ACTOR_CONTINUE;
+        }
+
+        // always allow these packages
+        if (!strcmp(pkg, "com.resukisu.resukisu") || !strcmp(pkg, "com.resukisu.resukisu.dev"))
+            goto write_candidate_path;
+
+#ifdef KSU_MANAGER_PACKAGE
+        // PR build
+        if (!strcmp(pkg, KSU_MANAGER_PACKAGE))
+            goto write_candidate_path;
+#endif
+
+        return FILLDIR_ACTOR_CONTINUE;
+    write_candidate_path:
+        strscpy(candidate_path, path, DATA_PATH_LEN);
+#else
         snprintf(candidate_path, DATA_PATH_LEN, "%s/%.*s", my_ctx->parent_dir, namelen, name);
+#endif
     }
 
     return FILLDIR_ACTOR_CONTINUE;
@@ -163,7 +193,7 @@ void search_manager(const char *path, int depth, struct list_head *uid_data)
     INIT_LIST_HEAD(&data_path_list);
 
     // First depth
-    strncpy(data.dirpath, path, DATA_PATH_LEN - 1);
+    strscpy(data.dirpath, path, DATA_PATH_LEN);
     data.depth = depth;
     list_add_tail(&data.list, &data_path_list);
 
@@ -213,16 +243,15 @@ void search_manager(const char *path, int depth, struct list_head *uid_data)
 
             iterate_dir(file, &ctx.ctx);
             filp_close(file, NULL);
-
-            // ^ oh so thats the issue!
-            // we were calling is_manager_apk inside iterate_dir
-            // now we defer file opens after iterate_dir
-            // this way we dont open apks while inside that
             if (!strstarts(candidate_path, "/data/ap"))
                 goto skip_iterate;
 
             bool is_manager = is_manager_apk(candidate_path, &signature_index);
+#ifdef CONFIG_KSU_MULTI_MANAGER_SUPPORT
             pr_info("Found new base.apk at path: %s, is_manager: %d\n", candidate_path, is_manager);
+#else
+            pr_info("Found manager base.apk at path: %s, is_manager: %d\n", candidate_path, is_manager);
+#endif
 
             if (likely(!is_manager))
                 goto skip_iterate;
@@ -331,7 +360,7 @@ void do_track_throne(void *data)
             break;
         }
         data->uid = res;
-        strncpy(data->package, package, KSU_MAX_PACKAGE_NAME);
+        strscpy(data->package, package, KSU_MAX_PACKAGE_NAME);
         list_add_tail(&data->list, &uid_list);
 
         // reset line start
@@ -360,6 +389,14 @@ out:
         kfree(np);
     }
     revert_creds(old_cred);
+#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
+    // Refresh after tracking completes, including deferred scans.
+    susfs_parse_priority_app_strings();
+#endif
+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+    // Renew the sus path uid bitmap filter
+    susfs_parse_sus_path_app_strings();
+#endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 }
 
 void track_throne(unsigned int flags)
@@ -380,6 +417,18 @@ void track_throne(unsigned int flags)
 // for 6.8- kernel, we can use LSM hook in manual hook
 // 6.8+, we use pkg_observer
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 8, 0) && !defined(CONFIG_KSU_TRACEPOINT_HOOK)
+#ifdef CONFIG_KSU_SUSFS
+#include <linux/task_work.h>
+
+static void ksu_track_throne_tw_func(struct callback_head *cb)
+{
+    kfree(cb);
+    if (current->flags & PF_EXITING)
+        return;
+    track_throne(TRACK_THRONE_FORCE_SYNCHRONOUS);
+}
+#endif
+
 void ksu_handle_rename(struct dentry *old_dentry, struct dentry *new_dentry)
 {
     // skip kernel threads
@@ -414,6 +463,24 @@ void ksu_handle_rename(struct dentry *old_dentry, struct dentry *new_dentry)
 
     pr_info("renameat: %s -> %s, new path: %s\n", old_dentry->d_iname, new_dentry->d_iname, buf);
 
+    // a fancy thing to run in post renameat, execute in THIS task before return to userspace
+    // we only need that in susfs, because some susfs things requires read /data/system/packages.list
+    // even they using kthread, it still unreliable in some really slow devices
+    // Let's directly call track_throne when renameat complete
+#ifdef CONFIG_KSU_SUSFS
+    struct callback_head *cb;
+
+    if (!(current->flags & PF_KTHREAD)) {
+        cb = kzalloc(sizeof(*cb), GFP_KERNEL);
+        if (cb) {
+            cb->func = ksu_track_throne_tw_func;
+            if (!task_work_add(current, cb, TWA_RESUME))
+                return;
+            kfree(cb);
+        }
+        return;
+    }
+#endif
     // after renameat hook, packages.list.tmp -> packages.list
     // don't async for it, or it will always have an race
     // for example,

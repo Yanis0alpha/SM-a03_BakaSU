@@ -9,6 +9,7 @@ on:
       - '.github/workflows/ddk-lkm.yml'
       - '.github/workflows/ksud.yml'
       - '.github/workflows/ksuinit.yml'
+      - '.github/scripts/repack-ksud.py'
       - '.github/riscv64-cargo.toml'
       - 'manager/**'
       - 'kernel/**'
@@ -26,7 +27,6 @@ jobs:
       keystore: ${{ steps.gen.outputs.keystore }}
       keystore_password: ${{ steps.gen.outputs.keystore_password }}
       key_password: ${{ steps.gen.outputs.key_password }}
-      spoofed_package_name: ${{ steps.pkg.outputs.spoofed_package_name }}
     steps:
       - name: Generate temporary keystore
         if: github.event_name == 'pull_request'
@@ -74,15 +74,6 @@ jobs:
           echo "Certificate size: $SIZE_HEX ($SIZE_DEC bytes)"
           echo "Certificate hash: $HASH"
 
-      - name: Generate package name for spoofed manager
-        id: pkg
-        run: |
-          word1=$(tr -dc 'a-z' </dev/urandom | head -c6)
-          word2=$(tr -dc 'a-z' </dev/urandom | head -c6)
-          word3=$(tr -dc 'a-z' </dev/urandom | head -c6)
-          SPOOFED_PACKAGE_NAME="${word1}.${word2}.${word3}"
-          echo "spoofed_package_name=$SPOOFED_PACKAGE_NAME" >> $GITHUB_OUTPUT
-
   build-lkm:
     needs: prepare
     uses: ./.github/workflows/build-lkm.yml
@@ -95,7 +86,7 @@ jobs:
     uses: ./.github/workflows/ksuinit.yml
 
   build-ksud:
-    needs: [build-lkm, build-ksuinit]
+    needs: build-ksuinit
     strategy:
       matrix:
         target:
@@ -108,6 +99,44 @@ jobs:
     with:
       target: ${{ matrix.target }}
       os: ${{ matrix.os }}
+      pack_lkm: false
+      repack_lkm: ${{ matrix.target != 'riscv64-linux-android' }}
+
+  repack-ksud:
+    needs: [build-ksud, build-lkm]
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - target: aarch64-linux-android
+            arch: aarch64
+          # ARMv7 userspace can run on an ARM64 kernel.
+          - target: armv7-linux-androideabi
+            arch: aarch64
+          - target: x86_64-linux-android
+            arch: x86_64
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: unpacked-ksud-${{ matrix.target }}
+          path: target/${{ matrix.target }}/release
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: ${{ matrix.arch }}-android*-lkm
+          path: modules
+          merge-multiple: true
+
+      - name: Repack ksud with LKMs
+        run: python3 .github/scripts/repack-ksud.py target/${{ matrix.target }}/release/ksud modules
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ksud-${{ matrix.target }}
+          path: target
+          if-no-files-found: error
 
   build-manager:
     needs: [prepare]
@@ -116,14 +145,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - manager_type: "spoofed"
-            build_type: "release"
-
-          - manager_type: "normal"
-            build_type: "release"
-          - manager_type: "normal"
-            build_type: "debug"
+        build_type: [ "release", "debug" ]
+        build_variant: [ "mobile", "wear" ]
     defaults:
       run:
         working-directory: ./manager
@@ -141,15 +164,6 @@ jobs:
             echo "COMMIT_SHA=$(git rev-parse HEAD)" >> $GITHUB_OUTPUT
           else
             echo "COMMIT_SHA=${{ github.sha }}" >> $GITHUB_OUTPUT
-          fi
-
-      - name: Determine manager variant
-        id: determine
-        run: |
-          if [ "${{ matrix.manager_type }}" == "spoofed" ]; then
-            echo "title=Spoofed-Manager" >> $GITHUB_OUTPUT
-          else
-            echo "title=Manager" >> $GITHUB_OUTPUT
           fi
 
       - name: Write key
@@ -188,77 +202,57 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: Build APK
         run: |
-          export BUILD_EXTRA_ARGS=""
-          if [ "${{ matrix.manager_type }}" == "spoofed" ]; then
-            export KSU_PACKAGE_NAME="${{ needs.prepare.outputs.spoofed_package_name }}"
-            export BUILD_EXTRA_ARGS="-PKSU_PACKAGE_NAME=$KSU_PACKAGE_NAME -PIS_SPOOFED_BUILD=true"
-          elif [ "${{ github.event_name }}" == "pull_request" ]; then
+          build_args=("-Pcommit=${{ steps.commit.outputs.COMMIT_SHA }}")
+          if [ "${{ github.event_name }}" == "pull_request" ]; then
             export KSU_PACKAGE_NAME="com.resukisu.resukisu.pr${{github.event.pull_request.number}}"
-            export BUILD_EXTRA_ARGS="-PKSU_PACKAGE_NAME=$KSU_PACKAGE_NAME"
+            build_args+=(-PIS_PR_BUILD=true "-PKSU_PACKAGE_NAME=$KSU_PACKAGE_NAME")
           elif [ "${{ github.ref_type }}" != "tag" ] && [ "${{ github.ref_name }}" != "main" ]; then
             export KSU_PACKAGE_NAME="com.resukisu.resukisu.dev"
             export KSU_NAME="BakaSU-DEV"
-            export BUILD_EXTRA_ARGS="-PKSU_PACKAGE_NAME=$KSU_PACKAGE_NAME -PKSU_NAME=$KSU_NAME"
+            build_args+=("-PKSU_PACKAGE_NAME=$KSU_PACKAGE_NAME" "-PKSU_NAME=$KSU_NAME")
           fi
 
-          if [ "${{ github.event_name }}" == "pull_request" ]; then
-            ./gradlew assemble${{ matrix.build_type }} -Pcommit=${{ steps.commit.outputs.COMMIT_SHA }} -PIS_PR_BUILD=true $BUILD_EXTRA_ARGS
-          else
-            ./gradlew assemble${{ matrix.build_type }} -Pcommit=${{ steps.commit.outputs.COMMIT_SHA }} $BUILD_EXTRA_ARGS
-          fi
+          manager_build_type="${{ matrix.build_type }}"
+          ./gradlew --build-cache ":${{ matrix.build_variant }}:assemble${manager_build_type^}" "${build_args[@]}"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ steps.determine.outputs.title }}-gradle-${{ matrix.build_type }}
-          path: |
-            manager/app/build/outputs/apk/release/*.apk
-            manager/app/build/outputs/apk/debug/*.apk
+          name: Manager-gradle-${{ matrix.build_variant }}-${{ matrix.build_type }}
+          path: manager/${{ matrix.build_variant }}/build/outputs/apk/${{ matrix.build_type }}/*.apk
 
       - name: Upload mappings
         uses: actions/upload-artifact@v7
         with:
-          name: "${{ steps.determine.outputs.title }}-mappings"
-          path: "manager/app/build/outputs/mapping/release/"
+          name: ${{ matrix.build_variant == 'wear' && 'Wear-Manager-mapping' || 'Manager-mapping' }}
+          path: manager/${{ matrix.build_variant }}/build/outputs/mapping/${{ matrix.build_type }}/
           if-no-files-found: ignore
 
   repack-manager:
-    if: always() && needs.build-manager.result == 'success' && needs.build-ksud.result == 'success'
-    needs: [build-manager, build-ksud, prepare]
+    if: always() && needs.build-manager.result == 'success' && needs.repack-ksud.result == 'success'
+    needs: [build-manager, repack-ksud, prepare]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - manager_type: "spoofed"
-            build_type: "release"
-          - manager_type: "normal"
-            build_type: "release"
-          - manager_type: "normal"
-            build_type: "debug"
+        build_type: [ "release", "debug" ]
+        build_variant: [ "mobile", "wear" ]
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - name: Determine manager variant
-        id: determine
-        run: |
-          if [ "${{ matrix.manager_type }}" == "spoofed" ]; then
-            echo "title=Spoofed-Manager" >> $GITHUB_OUTPUT
-          else
-            echo "title=Manager" >> $GITHUB_OUTPUT
-          fi
-
       - name: Download artifact
         uses: actions/download-artifact@v8
         with:
-            name: ${{ steps.determine.outputs.title }}-gradle-${{ matrix.build_type }}
-            path: artifacts/${{ steps.determine.outputs.title }}-gradle-${{ matrix.build_type }}
+          name: Manager-gradle-${{ matrix.build_variant }}-${{ matrix.build_type }}
+          path: artifacts/manager
       
       - name: Download arm64 ksud
         uses: actions/download-artifact@v8
@@ -287,11 +281,9 @@ jobs:
 
       - name: Place manager apk and ksud artifacts
         run: |
+          # The upstream repacker reads this staging path independently of the Gradle modules.
           mkdir -p manager/app/build/outputs/apk/${{ matrix.build_type }}
-          APKS=$(find artifacts/${{ steps.determine.outputs.title }}-gradle-${{ matrix.build_type }} -type f -name "*.apk")
-          APKS=$(echo "$APKS" | tr '\n' ' ')
-          test -n "$APKS"
-          cp -f $APKS manager/app/build/outputs/apk/${{ matrix.build_type }}/
+          cp -f artifacts/manager/*.apk manager/app/build/outputs/apk/${{ matrix.build_type }}/
 
           mkdir -p target/aarch64-linux-android/release
           mkdir -p target/armv7-linux-androideabi/release
@@ -336,6 +328,7 @@ jobs:
           fi
 
       - name: Repack and resign
+        # Cargo already stripped the release binaries. Stripping again drops the LKM archive.
         run: |
           python3 repack_apk_multi.py repack \
             -b ${{ matrix.build_type }} \
@@ -348,17 +341,19 @@ jobs:
             -A "$SIGN_KEY_ALIAS" \
             -P "$SIGN_KEYSTORE_PASSWORD" \
             -S "$SIGN_KEY_PASSWORD" \
-            --strip
+            --no-strip
 
       - name: Delete gradle build
         uses: GeekyEggo/delete-artifact@v6
         with:
-          name: ${{ steps.determine.outputs.title }}-gradle-${{ matrix.build_type }}
+          name: Manager-gradle-${{ matrix.build_variant }}-${{ matrix.build_type }}
         
+      # Installed Managers fetch "Manager-release" for in-app Beta updates, so the mobile
+      # artifact keeps that legacy name; wear gets its own artifact.
       - name: Upload build artifact
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ steps.determine.outputs.title }}-${{ matrix.build_type }}
+          name: ${{ matrix.build_variant == 'wear' && format('Wear-Manager-{0}', matrix.build_type) || format('Manager-{0}', matrix.build_type) }}
           path: dist/*.apk
 
   telegram-bot-api:
@@ -402,9 +397,7 @@ jobs:
     needs: [repack-manager, telegram-bot-api]
     if: github.event_name != 'pull_request' && github.event_name != 'workflow_call'
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        manager_type: [ "spoofed", "normal" ]
+
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -419,16 +412,10 @@ jobs:
             echo "UPLOAD=false" >> $GITHUB_OUTPUT
           fi
 
-      - name: Determine manager variant
+      - name: Determine topicid
         id: determine
         run: |
-          if [ "${{ matrix.manager_type }}" == "spoofed" ]; then
-            echo "title=Spoofed-Manager" >> $GITHUB_OUTPUT
-            echo "topicid=${{ vars.MESSAGE_SPOOFED_THREAD_ID }}" >> $GITHUB_OUTPUT
-          else
-            echo "title=Manager" >> $GITHUB_OUTPUT
-            echo "topicid=${{ vars.MESSAGE_THREAD_ID }}" >> $GITHUB_OUTPUT
-          fi
+          echo "topicid=${{ vars.MESSAGE_THREAD_ID }}" >> $GITHUB_OUTPUT
 
           if [[ "${{ github.ref }}" != "refs/heads/main" && "${{ github.ref_type }}" != "tag" ]]; then
             echo "topicid=${{ vars.MESSAGE_DEVELOPING_MANAGER_THREAD_ID }}" >> $GITHUB_OUTPUT
@@ -437,8 +424,17 @@ jobs:
       - name: Download Release artifact
         uses: actions/download-artifact@v8
         with:
-          name: ${{ steps.determine.outputs.title }}-release
+          pattern: "*Manager-release"
           path: ./apk/release
+          merge-multiple: true
+        
+      - name: Download Debug artifact
+        uses: actions/download-artifact@v8
+        with:
+          pattern: "*Manager-debug"
+          path: ./apk/debug
+          merge-multiple: true
+
 
       - name: Download Telegram Bot API Binary
         uses: actions/download-artifact@v8
@@ -454,11 +450,12 @@ jobs:
           MESSAGE_THREAD_ID: ${{ steps.determine.outputs.topicid }}
           DEVELOPING_THREAD_ID: ${{ vars.MESSAGE_DEVELOPING_MANAGER_THREAD_ID }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          TITLE: ${{ steps.determine.outputs.title }}
+          TITLE: Manager
           BRANCH: ${{ github.ref_name }}
         run: |
-          pip3 install python-telegram-bot
+          pip3 install pyTelegramBotAPI
           export VERSION=$(git rev-list --count HEAD)
           APK_RELEASE=apk/release/*.apk
+          APK_DEBUG=apk/debug/*.apk
           chmod +x telegram-bot-api-binary
-          python3 $GITHUB_WORKSPACE/scripts/ksubot.py $APK_RELEASE
+          python3 $GITHUB_WORKSPACE/scripts/ksubot.py $APK_RELEASE $APK_DEBUG
